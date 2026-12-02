@@ -10,7 +10,11 @@
 #             page cannot, the code is on the console to type in), then
 #             long-polls /v1/pair/poll for the machine's token and writes
 #             /etc/bitos/instance.json
-#   paired    runs bitos-workd (as work) and bitos-agentd (as bot); when
+#   paired    connects the internet: trades the machine's token for a relay
+#             ticket (/v1/instances/net-ticket) every 10 minutes and hands it
+#             to the page with the host command bitos-net (the page opens the
+#             gateway's Wisp relay with it); then runs bitos-workd (as work)
+#             and bitos-agentd (as bot); when
 #             agentd stops because the gateway refused the machine
 #             (machine_revoked: unpaired from its account; unknown_machine),
 #             the credential is set aside and it pairs again
@@ -106,6 +110,19 @@ pair() {
 	done
 }
 
+# The internet: a relay ticket for the page, now and every 10 minutes (the
+# page opens a new relay only when its relay failed or is old).
+NET_EVERY_SEC=600
+net_loop() {
+	command -v bitos-net >/dev/null 2>&1 || return 0
+	token="$(jq -r '.token' "$INSTANCE")"
+	while :; do
+		ticket="$(curl -sS -m 15 -X POST -H "authorization: Bearer $token" "$GW/v1/instances/net-ticket" 2>/dev/null | jq -r '.ticket // empty' 2>/dev/null)"
+		if [ -n "$ticket" ]; then bitos-net "$ticket" >/dev/null 2>&1; fi
+		sleep "$NET_EVERY_SEC"
+	done
+}
+
 run() {
 	mkdir -p /run/bitos/agent /run/bitos/work /var/log/bitos /var/log/bitos-work /work /home/bot
 	chown bot:bot /run/bitos/agent /var/log/bitos /work
@@ -118,10 +135,12 @@ run() {
 	su work -s /bin/sh -c 'cd /home/bot && BITOS_HOST=machine exec node /opt/bitos/bin/bitos-workd.mjs' \
 		>> /var/log/bitos-work/workd.log 2>&1 &
 	workd=$!
+	net_loop &
+	net=$!
 	state status=running "bot=$(jq -r .bot "$INSTANCE")"
 	su bot -s /bin/sh -c 'cd /work && BITOS_TAB=1 BITOS_IDLE_MINUTES=0 BITOS_INSTANCE=/run/bitos/instance.json BITOS_HOST=machine exec node /opt/bitos/bin/bitos-agentd.mjs' \
 		>> /var/log/bitos/agentd.log 2>&1
-	kill "$workd" 2>/dev/null
+	kill "$workd" "$net" 2>/dev/null
 	reason="$(jq -r 'select(.state == "refused") | .reason' "$AGENT_STATE" 2>/dev/null)"
 	case "$reason" in
 	machine_revoked) say "unpaired from its account; pairing again"; set_aside revoked ;;

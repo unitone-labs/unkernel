@@ -10,7 +10,7 @@ when it moves.
 | --- | --- |
 | The upstream release toolchain (clang 22, Zig 0.16, Node 26) in a container, for hosts without it or without root | `bitos/build.Dockerfile`, `bitos/build.sh` |
 | `fetchRoutes` hands function routes the guest's request body (POST, PUT, PATCH, DELETE, OPTIONS; Content-Length or chunked, up to 8 MiB), and keeps every byte of it | `js/core/net-fetch.ts`, `test/net-fetch-body.test.ts` |
-| The BitOS image: Alpine with Node, curl, jq, bash and git baked in, bitos-agentd and bitos-workd, the bot/work/folder accounts, and `bitos-tab`, which pairs the machine through the page's `bitos-claim` host command and runs the assistant | `guest/distro/bitos/` |
+| The BitOS image: Alpine with Node, curl, jq, bash and git baked in, bitos-agentd and bitos-workd, the bot/work/folder accounts, and `bitos-tab`, which pairs the machine through the page's `bitos-claim` host command, hands the page a ticket for the gateway's internet relay (`bitos-net`) and runs the assistant | `guest/distro/bitos/` |
 
 ## Build
 
