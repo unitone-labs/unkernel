@@ -1,0 +1,133 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# bitos-tab: a BitOS machine booted in a browser tab (BitOS's
+# docs/design/bitos-tab.md). Respawned by init. It keeps the machine paired
+# to an account and runs the assistant:
+#
+#   unpaired  asks the gateway for a code (/v1/pair/start), hands it to the
+#             page through the host command bitos-claim (the page claims it
+#             for its signed-in account; without the command, or when the
+#             page cannot, the code is on the console to type in), then
+#             long-polls /v1/pair/poll for the machine's token and writes
+#             /etc/bitos/instance.json
+#   paired    runs bitos-workd (as work) and bitos-agentd (as bot); when
+#             agentd stops because the gateway refused the machine
+#             (machine_revoked: unpaired from its account; unknown_machine),
+#             the credential is set aside and it pairs again
+#
+# The gateway is http://gateway.bitos (/etc/bitos/gateway): the page answers
+# that name itself and forwards /v1/ to its own origin, so the guest needs no
+# proxy and never carries the user's session. /etc lives on the data disk,
+# so the pairing survives a reload. There is no TPM and no vault here: the
+# folder is protected by the browser profile, like any site's storage.
+
+set -u
+export PATH=/run/kw/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+GW="$(head -n 1 /etc/bitos/gateway 2>/dev/null | sed 's:/*$::')"
+[ -n "$GW" ] || GW=http://gateway.bitos
+INSTANCE=/etc/bitos/instance.json
+LIVE=/run/bitos/instance.json
+STATE=/run/bitos/pair
+AGENT_STATE=/run/bitos/agent/state.json
+VERSION="$(cat /usr/lib/bitos-image 2>/dev/null)"
+DIGEST="sha256:$(cat /usr/lib/kw-image 2>/dev/null | sha256sum | cut -d' ' -f1)"
+POLL_WAIT_SEC=25
+
+say() { printf 'bitos: %s\n' "$*" > /dev/hvc0 2>/dev/null; logger -t bitos-tab "$*" 2>/dev/null; }
+
+# What the page and the console read: one line per field, readable by all.
+state() {
+	mkdir -p /run/bitos
+	printf '%s\n' "$@" > "$STATE.tmp" && chmod 0644 "$STATE.tmp" && mv "$STATE.tmp" "$STATE"
+}
+
+paired() { jq -e '.token | type == "string"' "$INSTANCE" >/dev/null 2>&1; }
+
+set_aside() {
+	[ -e "$INSTANCE" ] && mv "$INSTANCE" "$INSTANCE.$1-$(date -u +%Y%m%dT%H%M%SZ)"
+	rm -f "$LIVE"
+	sync
+}
+
+write_instance() {
+	# $1 bot · $2 token
+	umask 027
+	jq -n --arg bot "$1" --arg gw "$GW" --arg v "$VERSION" --arg d "$DIGEST" --arg t "$2" \
+		'{bot: $bot, gateway: $gw, placement: "here", image: {version: $v, digest: $d}, uid: 1000, protocol: 1, token: $t}' \
+		> "$INSTANCE.tmp" || return 1
+	chown root:bot "$INSTANCE.tmp" && chmod 0640 "$INSTANCE.tmp" && mv "$INSTANCE.tmp" "$INSTANCE"
+	sync
+}
+
+post() {
+	# $1 path · $2 json body · $3 timeout: the body, then the status on its own line
+	curl -sS -m "$3" -o - -w '\n%{http_code}' -X POST -H 'content-type: application/json' -d "$2" "$GW$1" 2>/dev/null
+}
+
+pair() {
+	while ! paired; do
+		state status=starting
+		out="$(post /v1/pair/start "{\"arch\":\"$(uname -m)\",\"image\":\"$VERSION\"}" 20)"
+		code="$(printf '%s' "$out" | sed '$d' | jq -r '.code // empty' 2>/dev/null)"
+		poll="$(printf '%s' "$out" | sed '$d' | jq -r '.pollToken // empty' 2>/dev/null)"
+		if [ -z "$code" ] || [ -z "$poll" ]; then
+			state status=no-gateway
+			sleep 3
+			continue
+		fi
+		state status=code "code=$code"
+		say "pairing code $code"
+		# The page claims it for its signed-in account; a failure leaves the
+		# code on the console to be typed in by hand.
+		if command -v bitos-claim >/dev/null 2>&1; then
+			( bitos-claim "$code" >/dev/null 2>&1 || state status=code "code=$code" claim=failed ) &
+		fi
+		while :; do
+			out="$(post /v1/pair/poll "{\"pollToken\":\"$poll\",\"waitSec\":$POLL_WAIT_SEC}" $(( POLL_WAIT_SEC + 15 )))"
+			http="$(printf '%s' "$out" | tail -n 1)"
+			body="$(printf '%s' "$out" | sed '$d')"
+			case "$http" in
+			200)
+				bot="$(printf '%s' "$body" | jq -r '.bot')"
+				token="$(printf '%s' "$body" | jq -r '.token')"
+				if write_instance "$bot" "$token"; then
+					state status=paired "bot=$bot"
+					say "paired as $bot"
+				fi
+				break
+				;;
+			202) ;;
+			410) break ;;
+			*) sleep 3 ;;
+			esac
+		done
+	done
+}
+
+run() {
+	mkdir -p /run/bitos/agent /run/bitos/work /var/log/bitos /var/log/bitos-work /work /home/bot
+	chown bot:bot /run/bitos/agent /var/log/bitos /work
+	chown work:folder /run/bitos/work /var/log/bitos-work
+	chmod 0750 /run/bitos/work
+	chown bot:folder /home/bot && chmod 2770 /home/bot
+	install -m 0640 -o root -g bot "$INSTANCE" "$LIVE"
+	rm -f "$AGENT_STATE"
+	# The assistant's hands, then the assistant; workd dies with this script.
+	su work -s /bin/sh -c 'cd /home/bot && BITOS_HOST=machine exec node /opt/bitos/bin/bitos-workd.mjs' \
+		>> /var/log/bitos-work/workd.log 2>&1 &
+	workd=$!
+	state status=running "bot=$(jq -r .bot "$INSTANCE")"
+	su bot -s /bin/sh -c 'cd /work && BITOS_IDLE_MINUTES=0 BITOS_INSTANCE=/run/bitos/instance.json BITOS_HOST=machine exec node /opt/bitos/bin/bitos-agentd.mjs' \
+		>> /var/log/bitos/agentd.log 2>&1
+	kill "$workd" 2>/dev/null
+	reason="$(jq -r 'select(.state == "refused") | .reason' "$AGENT_STATE" 2>/dev/null)"
+	case "$reason" in
+	machine_revoked) say "unpaired from its account; pairing again"; set_aside revoked ;;
+	unknown_machine) say "the gateway does not know this machine; pairing again"; set_aside unknown ;;
+	*) sleep 3 ;;
+	esac
+}
+
+pair
+run

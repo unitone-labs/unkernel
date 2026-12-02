@@ -9,6 +9,7 @@ docker build -q -t "$IMAGE" --build-arg UID="$(id -u)" --build-arg GID="$(id -g)
 # Caches live in a host folder so a rebuild of the container keeps them.
 mkdir -p "$HOME/.cache/bitos-unkernel-zig"
 exec docker run --rm -i \
+  -e BITOS_AGENTD \
   -v "$PWD":/src \
   -v "$HOME/.cache/bitos-unkernel-zig":/zigcache \
   -e ZIG_GLOBAL_CACHE_DIR=/zigcache \

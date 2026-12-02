@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# /etc/inittab of the BitOS image: Alpine's (../alpine/rootfs/etc/inittab),
+# plus bitos-tab, respawned: it pairs the machine to the page's account and
+# then runs bitos-workd and bitos-agentd (/usr/local/sbin/bitos-tab).
+
+::sysinit:/usr/lib/kw/rc
+::sysinit:/usr/lib/kw/welcome
+::sysinit:/usr/lib/kw/net
+::sysinit:/etc/kw-binfmt.sh
+hvc0::respawn:/usr/bin/kwbox tty login
+::respawn:/usr/bin/kwbox tty serve
+::respawn:/usr/local/sbin/bitos-tab
+::ctrlaltdel:/sbin/reboot
+::shutdown:/usr/lib/kw/shutdown

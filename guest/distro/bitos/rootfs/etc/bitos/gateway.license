@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# /etc/bitos/gateway: where bitos-tab and agentd reach the BitOS gateway. The
+# page answers this name itself (fetchRoutes) and forwards /v1/ to its own
+# origin.
