@@ -18,7 +18,7 @@ when it moves.
 bitos/build.sh                                   # ./setup.sh in the container: toolchain, kernel, distros
 bitos/build.sh pnpm install
 bitos/build.sh pnpm build                        # dist/: the SDK with unkernel.wasm
-BITOS_AGENTD=/path/to/bitos-agentd.mjs \
+BITOS_AGENTD=bitos/agentd/bitos-agentd.mjs \
   bitos/build.sh guest/build.sh distro bitos     # vendor/build/distro/bitos.erofs
 ```
 
@@ -32,3 +32,7 @@ image where its gateway serves them.
 
 As upstream: GPL-2.0-or-later, with the SDK and the page (`js/`, `web/`) under
 MIT. The kernel is served to browsers, so this fork stays public.
+
+The image has no `boot-files` record yet, so it is read lazily (a range per
+miss) rather than prefetched. Record one once it boots:
+`KW_DISTRO_TRACE=1 BITOS_AGENTD=… bitos/build.sh guest/build.sh distro bitos`.

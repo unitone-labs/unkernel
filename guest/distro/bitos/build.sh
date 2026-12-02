@@ -32,7 +32,13 @@ here="$guest/distro/bitos"
 
 agentd="${BITOS_AGENTD:-}"
 workd="$(dirname "${agentd:-.}")/bitos-workd.mjs"
-if [ -z "$agentd" ] || [ ! -f "$agentd" ] || [ ! -f "$workd" ]; then
+# Without agentd there is no BitOS image to make: skipped, so that building
+# every distro (./setup.sh, guest/build.sh distro) still works upstream's way.
+if [ -z "$agentd" ]; then
+	echo "bitos: skipped (BITOS_AGENTD is not set: see bitos/README.md)" >&2
+	exit 0
+fi
+if [ ! -f "$agentd" ] || [ ! -f "$workd" ]; then
 	echo "bitos: BITOS_AGENTD must name bitos-agentd.mjs, with bitos-workd.mjs next to it" \
 		"(BitOS: os/agentd/build.sh)" >&2
 	exit 1
