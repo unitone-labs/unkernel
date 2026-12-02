@@ -17,7 +17,8 @@
 #
 # The gateway is http://gateway.bitos (/etc/bitos/gateway): the page answers
 # that name itself and forwards /v1/ to its own origin, so the guest needs no
-# proxy and never carries the user's session. /etc lives on the data disk,
+# proxy and never carries the user's session. agentd accepts that http
+# origin only with BITOS_TAB=1, which this script sets. /etc lives on the data disk,
 # so the pairing survives a reload. There is no TPM and no vault here: the
 # folder is protected by the browser profile, like any site's storage.
 
@@ -118,7 +119,7 @@ run() {
 		>> /var/log/bitos-work/workd.log 2>&1 &
 	workd=$!
 	state status=running "bot=$(jq -r .bot "$INSTANCE")"
-	su bot -s /bin/sh -c 'cd /work && BITOS_IDLE_MINUTES=0 BITOS_INSTANCE=/run/bitos/instance.json BITOS_HOST=machine exec node /opt/bitos/bin/bitos-agentd.mjs' \
+	su bot -s /bin/sh -c 'cd /work && BITOS_TAB=1 BITOS_IDLE_MINUTES=0 BITOS_INSTANCE=/run/bitos/instance.json BITOS_HOST=machine exec node /opt/bitos/bin/bitos-agentd.mjs' \
 		>> /var/log/bitos/agentd.log 2>&1
 	kill "$workd" 2>/dev/null
 	reason="$(jq -r 'select(.state == "refused") | .reason' "$AGENT_STATE" 2>/dev/null)"
